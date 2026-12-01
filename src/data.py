@@ -6,12 +6,11 @@ Chạy toàn bộ bằng 1 lệnh (từ thư mục algo-ml):
 Thư mục:
     data/raw/cache/   file thô từng năm (cache, tải đứt giữa chừng thì chạy lại sẽ tiếp)
     data/clean/       {SYMBOL}_{side}_{H1|H4|D1}.parquet
-    reports/          data_quality.md + data_summary.csv
+    reports/          data_summary.csv (bảng số liệu; data_quality.md tự viết tay)
 """
 from datetime import datetime, timezone
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 import dukascopy_python.compat as duka
@@ -23,8 +22,6 @@ from dukascopy_python.compat.instruments import (
     INSTRUMENT_FX_MAJORS_USD_CAD,
     INSTRUMENT_FX_MAJORS_USD_CHF,
     INSTRUMENT_FX_MAJORS_USD_JPY,
-    INSTRUMENT_USA500_IDX_USD,
-    INSTRUMENT_USATECH_IDX_USD,
 )
 
 # ---------------------------------------------------------------- cấu hình
@@ -47,8 +44,8 @@ SYMBOLS = {
     "AUDUSD": (INSTRUMENT_FX_MAJORS_AUD_USD, 0.0001, "fx"),
     "USDCAD": (INSTRUMENT_FX_MAJORS_USD_CAD, 0.0001, "fx"),
     "NZDUSD": (INSTRUMENT_FX_MAJORS_NZD_USD, 0.0001, "fx"),
-    "USA500": (INSTRUMENT_USA500_IDX_USD, 1.0, "index"),
-    "USATECH": (INSTRUMENT_USATECH_IDX_USD, 1.0, "index"),
+    "USA500": ("USA500.IDX/USD", 1.0, "index"),
+    "USATECH": ("USATECH.IDX/USD", 1.0, "index"),
 }
 SIDES = {"bid": duka.OFFER_SIDE_BID, "ask": duka.OFFER_SIDE_ASK}
 OHLCV = ["open", "high", "low", "close", "volume"]
@@ -102,7 +99,8 @@ def _closed_mask(times, kind):
     """
     ny = times.tz_convert(NY)
     dow, hour = ny.day_of_week, ny.hour
-    closed = ((dow == 4) & (hour >= 17)) | (dow == 5) | ((dow == 6) & (hour < 17))
+    closed = ((dow == 4) & (hour >= 17)) | (
+        dow == 5) | ((dow == 6) & (hour < 17))
     if kind == "index":
         closed = closed | (hour == 17)
     return closed
@@ -142,6 +140,8 @@ def clean(df, max_removed_pct=MAX_REMOVED_PCT):
 
     Quy ước:
       - sắp xếp theo thời gian, bỏ timestamp trùng (giữ bản đầu)
+      - bỏ nến cuối tuần (17:00 NY thứ Sáu -> 17:00 NY Chủ nhật): nến "giữ chỗ"
+        của Dukascopy (USA500: 4067 nến, 99.95% phẳng, volume 0-1), không tính vào ngưỡng
       - bỏ nến giá <= 0 hoặc OHLC vô lý
       - KHÔNG điền nến thiếu, KHÔNG xóa spike: chỉ ghi vào báo cáo
         (spike EURUSD 2025 đều rơi vào giờ tin/London mở -> là giá thật)
@@ -157,6 +157,9 @@ def clean(df, max_removed_pct=MAX_REMOVED_PCT):
     dup = out.index.duplicated(keep="first")
     out = out[~dup]
 
+    weekend = _closed_mask(out.index, "fx")     # lịch FX = chỉ cuối tuần (đã kiểm)
+    out = out[~weekend]
+
     prices = out[["open", "high", "low", "close"]]
     bad = (
         (prices <= 0).any(axis=1)
@@ -166,16 +169,19 @@ def clean(df, max_removed_pct=MAX_REMOVED_PCT):
     )
     out = out[~bad]
 
-    removed = n0 - len(out)
+    removed = int(dup.sum()) + int(bad.sum())   # chỉ đếm lỗi, không đếm cuối tuần
     log = {"rows_in": n0, "duplicated_removed": int(dup.sum()),
+           "weekend_removed": int(weekend.sum()),
            "bad_removed": int(bad.sum()), "rows_out": len(out)}
     if 100 * removed / n0 > max_removed_pct:
-        raise ValueError(f"clean() bỏ {removed}/{n0} dòng (> {max_removed_pct}%): {log}")
+        raise ValueError(
+            f"clean() bỏ {removed}/{n0} dòng (> {max_removed_pct}%): {log}")
     return out, log
 
 
 # ---------------------------------------------------------------- resample
-_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+_AGG = {"open": "first", "high": "max",
+        "low": "min", "close": "last", "volume": "sum"}
 _RULES = {"H4": "4h", "D1": "D"}
 
 
@@ -202,7 +208,8 @@ def resample_ohlc(df: pd.DataFrame, tf: str) -> pd.DataFrame:
     out["n_bars"] = grouped.size()
     out = out[out["n_bars"] > 0]                # bỏ ô cuối tuần/ngày lễ trống
 
-    out.index = (out.index - pd.Timedelta(hours=7)).tz_localize(NY).tz_convert("UTC")
+    out.index = (out.index - pd.Timedelta(hours=7)
+                 ).tz_localize(NY).tz_convert("UTC")
     out.index.name = df.index.name
     return out
 
@@ -210,7 +217,8 @@ def resample_ohlc(df: pd.DataFrame, tf: str) -> pd.DataFrame:
 # ---------------------------------------------------------------- spread
 def spread_stats(bid, ask, unit):
     """Spread close_ask − close_bid theo đơn vị của mã (pip hoặc điểm)."""
-    m = bid[["close"]].join(ask[["close"]], how="inner", lsuffix="_bid", rsuffix="_ask")
+    m = bid[["close"]].join(ask[["close"]], how="inner",
+                            lsuffix="_bid", rsuffix="_ask")
     spread = (m["close_ask"] - m["close_bid"]) / unit
     return pd.Series({
         "matched_rows": len(m),
@@ -225,49 +233,6 @@ def save(df, symbol, side, tf, clean_dir=CLEAN_DIR):
     path = Path(clean_dir) / f"{symbol}_{side}_{tf}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path)
-    return path
-
-
-# ---------------------------------------------------------------- báo cáo
-def _md_table(table):
-    """DataFrame -> bảng markdown (không cần gói tabulate)."""
-    def fmt(v):
-        if isinstance(v, (float, np.floating)):
-            return f"{v:.2f}"
-        if isinstance(v, pd.Timestamp):
-            return v.strftime("%Y-%m-%d")
-        return str(v)
-    cols = [table.index.name or ""] + list(table.columns)
-    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for name, row in table.iterrows():
-        lines.append("| " + " | ".join([str(name)] + [fmt(v) for v in row]) + " |")
-    return "\n".join(lines)
-
-
-def write_report(table, start, end, report_dir=REPORT_DIR):
-    report_dir = Path(report_dir)
-    report_dir.mkdir(parents=True, exist_ok=True)
-    table.to_csv(report_dir / "data_summary.csv")
-    text = f"""# Chất lượng dữ liệu ({start}–{end}, H1, nguồn Dukascopy)
-
-Tạo tự động bởi `python -m src.data`. Không sửa tay.
-
-{_md_table(table)}
-
-## Cột
-- `start`, `end`: nến H1 (bid) đầu và cuối; `rows_h1/h4/d1`: số nến bid sau clean.
-- `missing_pct`: % giờ thiếu / số giờ kỳ vọng (lịch FX; chỉ số Mỹ thêm giờ nghỉ 17:00 NY — giả định). Ngày lễ tính là thiếu.
-- `removed`: số dòng clean() bỏ (trùng + giá/OHLC vô lý), bid + ask.
-- `spikes`: |ret| > 8 × std 24 nến trước (chỉ đánh dấu, không xóa).
-- `spread_mean`: TB close_ask − close_bid; FX tính bằng pip (JPY 0.01), chỉ số tính bằng điểm.
-
-## Quy ước clean
-- Không điền nến thiếu, không xóa spike. Bỏ trùng (giữ bản đầu) và nến giá/OHLC vô lý.
-- clean() bỏ quá {MAX_REMOVED_PCT}% số dòng thì dừng pipeline.
-- D1/H4 cắt theo ngày giao dịch bắt đầu 17:00 New York; nhãn = giờ mở nến (UTC).
-"""
-    path = report_dir / "data_quality.md"
-    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -307,8 +272,9 @@ def run_all(symbols=None, start=START_YEAR, end=END_YEAR):
 
     table = pd.DataFrame.from_dict(rows, orient="index")
     table.index.name = "symbol"
-    path = write_report(table, start, end)
-    print(f"Báo cáo: {path}")
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    table.to_csv(REPORT_DIR / "data_summary.csv")
+    print(f"Bảng số liệu: {REPORT_DIR / 'data_summary.csv'}")
     return table
 
 
