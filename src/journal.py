@@ -3,18 +3,32 @@ import os
 import sys
 
 
-def pip_size(pair):
-    return 0.01 if pair.endswith("JPY") else 0.0001
+import pandas as pd
 
 
-def calc_fx_pair(pair, directions, entry_price, exit_price, lot_size):
-    pips = directions * (exit_price - entry_price) / pip_size(pair)
-    if pair.startswith("USD"):
-        pip_value = pip_size(pair) * 100000 / exit_price
-    else:
-        pip_value = pip_size(pair) * 100000
-    profit = pips * pip_value * lot_size  # calculate the profit
-    return profit
+def pip_size(df: pd.DataFrame) -> pd.Series:
+    return pd.Series(0.01, index=df.index).where(
+        df["pair"].str.upper().str.endswith("JPY"), 0.0001
+    )
+
+
+def risk_calc(df: pd.DataFrame) -> pd.Series:
+    p_size = pip_size(df)
+    pips = ((df["entry"] - df["stop"]) / p_size).abs()
+    pip_val = (p_size * 100000 / df["stop"]).where(
+        df["pair"].str.upper().str.startswith("USD"), p_size * 100000
+    )
+    return pips * pip_val * df["lot"]
+
+
+def calc_fx_pair(df: pd.DataFrame) -> pd.Series:
+    p_size = pip_size(df)
+    sign = df["dir"].map({"BUY": 1, "SELL": -1})
+    pips = sign * (df["exit"] - df["entry"]) / p_size
+    pip_val = (p_size * 100000 / df["exit"]).where(
+        df["pair"].str.upper().str.startswith("USD"), p_size * 100000
+    )
+    return pips * pip_val * df["lot"]
 
 
 def win_rate(result_profit):
@@ -125,20 +139,3 @@ def load_journal(path):
                 continue
             rows.append(row)
     return rows
-
-
-class Trade:
-    def __init__(self, pair, direction, entry, exit, lot):
-        self.pair = pair
-        self.direction = direction
-        self.entry = entry
-        self.exit = exit
-        self.lot = lot
-
-    @property
-    def sign(self):
-        return direction_sign(self.direction)
-
-    @property
-    def pnl(self):
-        return calc_fx_pair(self.pair, self.sign, self.entry, self.exit, self.lot)
