@@ -3,6 +3,9 @@
 Chạy toàn bộ bằng 1 lệnh (từ thư mục algo-ml):
     python -m src.data
 
+OOS (W6-S1, lưu riêng data/oos/ để không ghi đè dữ liệu IS trong data/clean/):
+    python -c "from src import data; data.run_all(start=2021, end=2026, clean_dir=data.ROOT / 'data' / 'oos', summary_name='data_summary_oos.csv')"
+
 Thư mục:
     data/raw/cache/   file thô từng năm (cache, tải đứt giữa chừng thì chạy lại sẽ tiếp)
     data/clean/       {SYMBOL}_{side}_{H1|H4|D1}.parquet
@@ -32,7 +35,7 @@ REPORT_DIR = ROOT / "reports"
 
 NY = "America/New_York"
 START_YEAR = 2012
-END_YEAR = 2025          # chỉ năm đã kết thúc -> cache cố định -> chạy lại ra y hệt
+END_YEAR = 2020          # hết IS (docs/validation_plan.md); OOS 2021+ chỉ tải vào data/oos/
 
 # mã: (mã Dukascopy, đơn vị spread, loại lịch giao dịch)
 #   đơn vị spread: FX = pip (0.0001; JPY = 0.01); chỉ số = điểm (1.0)
@@ -237,7 +240,7 @@ def save(df, symbol, side, tf, clean_dir=CLEAN_DIR):
 
 
 # ---------------------------------------------------------------- chạy toàn bộ
-def run_all(symbols=None, start=START_YEAR, end=END_YEAR):
+def run_all(symbols=None, start=START_YEAR, end=END_YEAR, clean_dir=CLEAN_DIR, summary_name="data_summary.csv"):
     symbols = symbols or list(SYMBOLS)
     rows = {}
     for symbol in symbols:
@@ -249,9 +252,9 @@ def run_all(symbols=None, start=START_YEAR, end=END_YEAR):
             df, log = clean(raw)
             removed += log["duplicated_removed"] + log["bad_removed"]
             data[side] = df
-            save(df, symbol, side, "H1")
+            save(df, symbol, side, "H1", clean_dir)
             for tf in _RULES:
-                save(resample_ohlc(df, tf), symbol, side, tf)
+                save(resample_ohlc(df, tf), symbol, side, tf, clean_dir)
 
         bid = data["bid"]
         q = quality_report(bid, kind=kind)
@@ -273,8 +276,8 @@ def run_all(symbols=None, start=START_YEAR, end=END_YEAR):
     table = pd.DataFrame.from_dict(rows, orient="index")
     table.index.name = "symbol"
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    table.to_csv(REPORT_DIR / "data_summary.csv")
-    print(f"Bảng số liệu: {REPORT_DIR / 'data_summary.csv'}")
+    table.to_csv(REPORT_DIR / summary_name)
+    print(f"Bảng số liệu: {REPORT_DIR / summary_name}")
     return table
 
 
