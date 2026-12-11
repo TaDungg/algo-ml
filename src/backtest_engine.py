@@ -1,11 +1,15 @@
 import pandas as pd
+from src import sizing
 
 
 class Backtester:
     def __init__(self, df, entry_long, entry_short, exit_long,
                  exit_short, stop_factor=2, max_bars=None, risk_pct=0.005, start_bars=600,
-                 commission=0.000025, swap_long=0.0, swap_short=0.0):
+                 commission=0.000025, swap_long=0.0, swap_short=0.0,
+                 symbol="EURUSD", capital=10000, max_leverage=20):
         self.df = df
+        self.symbol = symbol             # đổi khi chạy mã khác (CONTRACT, đổi tiền)
+        self.max_leverage = max_leverage
         self.entry_long = entry_long
         self.entry_short = entry_short
         self.exit_long = exit_long
@@ -14,10 +18,11 @@ class Backtester:
         self.max_bars = max_bars
         self.risk_pct = risk_pct
         self.start_bars = start_bars
-        # flat; khi mở: {"i", "time", "dir", "size", "entry", "stop"}
+        # flat; khi mở: {"i", "time", "dir", "lots", "size" (đơn vị công cụ), "entry", "stop"}
         self.position = None
         self.trades = []       # mỗi lệnh đóng = 1 dict, thêm bằng append
-        self.equity = 1.0      # vốn hiện tại (1.0 = 100%)
+        self.equity = capital  # vốn hiện tại (USD)
+        self.skipped = 0       # số lần bỏ vào lệnh vì lot làm tròn xuống 0 (tín hiệu trạng thái có thể bị bỏ nhiều nến liền)
         self.equity_curve = []
         self.commission = commission
         self.swap_long = swap_long
@@ -30,33 +35,41 @@ class Backtester:
             entry = self.df["open_bid"].iloc[t + 1]   # short bán ở bid
         stop = entry - direction * self.stop_factor * \
             self.df["atr"].iloc[t]   # long: dưới, short: trên
-        # chạm stop = mất risk_pct vốn
-        size = self.risk_pct * self.equity / abs(entry - stop)
+        # chạm stop = mất risk_pct vốn (đã làm tròn xuống 0.01 lot, có trần đòn bẩy)
+        lots = sizing.stop_position(self.symbol, self.equity, self.risk_pct,
+                                    entry, stop, self.max_leverage)
+        if lots == 0:              # vốn không đủ cho 0.01 lot → bỏ lệnh
+            self.skipped += 1
+            return
+        size = lots * sizing.CONTRACT[self.symbol]   # đơn vị công cụ (EUR, USD, điểm)
         self.position = {"i": t + 1, "time": self.df.index[t + 1], "dir": direction,
-                         "size": size, "entry": entry, "stop": stop,
+                         "lots": lots, "size": size, "entry": entry, "stop": stop,
                          "spread_in": self.df["open_ask"].iloc[t + 1] - self.df["open_bid"].iloc[t + 1],
                          "swap": 0.0, }
 
     def close_trade(self, t, price, reason):   # t = nến khớp lệnh đóng
         p = self.position
+        fx = sizing.fx_rate(self.symbol, price)   # tiền định giá → USD (EURUSD: 1)
         # đã gồm spread (khớp bid/ask)
-        price_pnl = p["size"] * p["dir"] * (price - p["entry"])
+        price_pnl = p["size"] * p["dir"] * (price - p["entry"]) * fx
         spread_out = self.df["open_ask"].iloc[t] - self.df["open_bid"].iloc[t]
         # so với khớp ở giá giữa
-        spread_cost = p["size"] * (p["spread_in"] + spread_out) / 2
-        comm_cost = p["size"] * self.commission
-        pnl = price_pnl - comm_cost + p["swap"]
-        # = risk_pct × vốn lúc vào
-        risk_money = p["size"] * abs(p["entry"] - p["stop"])
+        spread_cost = p["size"] * (p["spread_in"] + spread_out) / 2 * fx
+        comm_cost = p["size"] * self.commission   # commission đã tính bằng USD
+        swap = p["swap"] * fx
+        pnl = price_pnl - comm_cost + swap
+        # ≈ risk_pct × vốn lúc vào (nhỏ hơn chút vì làm tròn lot) — đổi ở giá stop như sizing
+        risk_money = p["size"] * abs(p["entry"] - p["stop"]) * \
+            sizing.fx_rate(self.symbol, p["stop"])
         self.trades.append({
             "entry_time": p["time"], "exit_time": self.df.index[t],
-            "dir": p["dir"], "entry": p["entry"], "exit": price, "reason": reason,
+            "dir": p["dir"], "lots": p["lots"], "entry": p["entry"], "exit": price, "reason": reason,
             "bars": t - p["i"],
             # nếu khớp giá giữa, không phí
             "gross_R": (price_pnl + spread_cost) / risk_money,
             "spread_R": -spread_cost / risk_money,
             "comm_R": -comm_cost / risk_money,
-            "swap_R": p["swap"] / risk_money,
+            "swap_R": swap / risk_money,
             # ròng = gross + 3 khoản phí
             "R": pnl / risk_money,
             "ret": pnl / self.equity,
@@ -125,8 +138,8 @@ class Backtester:
                     mark = df["close_bid"].iloc[t]    # long thoát được ở bid
                 else:
                     mark = df["close_ask"].iloc[t]    # short thoát được ở ask
-                open_pnl = p["size"] * p["dir"] * \
-                    (mark - p["entry"]) + p["swap"]
+                open_pnl = (p["size"] * p["dir"] * (mark - p["entry"]) + p["swap"]) * \
+                    sizing.fx_rate(self.symbol, mark)
             self.equity_curve.append(self.equity + open_pnl)
 
         # hết dữ liệu mà lệnh còn mở → đóng ở close nến cuối (không còn nến t+1 để khớp open)
