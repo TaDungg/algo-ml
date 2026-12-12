@@ -43,3 +43,9 @@ date,idea,data,params,n_trades,e_r,sharpe_is,sharpe_oos,notes
 2026-12-12,"MR mới: RSI10, bỏ Close<EMA20 ở entry",EURUSD H1 2012-2020,"{'rsi': 10, 'max_hold': 12, 'stop_factor': 2}",448,0.033,0.25,,IS; W6-S1
 2026-12-12,"MR mới: RSI10, bỏ Close<EMA20 ở entry",EURUSD H1 2012-2020,"{'rsi': 10, 'max_hold': 12, 'stop_factor': 2}",321,0.068,0.4,,IS; W6-S1
 2026-12-12,"MR mới: RSI10, bỏ Close<EMA20 ở entry",EURUSD H1 2012-2020,"{'rsi': 10, 'max_hold': 12, 'stop_factor': 2}",237,0.12,0.57,,IS; W6-S1
+2026-12-13,Mean reversion,EURUSD H1 2012-2020,"RSI=10,stop_factor=2,max_holdings=12",448,,0.166,,Không khả thi
+2026-12-13,"MR v3 walk-forward (dev run, chỉ EURUSD)",EURUSD H1 IS 2015-2020 (WF 3y/6m),27 tổ hợp RSI×hold×k,312,-0.082,0.47,,WF eff -1.49; limited 63%
+2026-12-13,"MR v3 walk-forward (dev run, chỉ EURUSD)",EURUSD H1 IS 2015-2020 (WF 3y/6m),27 tổ hợp RSI×hold×k,359,-0.062,0.19,,WF eff -3.36; limited 41%
+2026-12-13,MR v3 (bỏ EMA20 ở exit) — commission khứ hồi 0.00005,EURUSD H1 2012-2020,"{'rsi': 10, 'max_hold': 12, 'stop_factor': 2}",448,0.016,,,"IS; W6-S2; Claude chạy kiểm, người học đã xem; gộp +0.047R spread −0.014 comm −0.017; bỏ lệnh gap 23/4/2017 → E ≈ 0"
+2026-12-13,"MR v3 walk-forward (dev run, chỉ EURUSD)",EURUSD H1 IS 2015-2020 (WF 3y/6m),27 tổ hợp RSI×hold×k,275,-0.011,0.33,,WF eff -0.27; limited 89%
+2026-12-13,"MR v3 walk-forward (dev run, chỉ EURUSD)",EURUSD H1 IS 2015-2020 (WF 3y/6m),27 tổ hợp RSI×hold×k,312,-0.082,0.47,,WF eff -1.49; limited 63%

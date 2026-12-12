@@ -5,7 +5,7 @@ from src import sizing
 class Backtester:
     def __init__(self, df, entry_long, entry_short, exit_long,
                  exit_short, stop_factor=2, max_bars=None, risk_pct=0.005, start_bars=600,
-                 commission=0.000025, swap_long=0.0, swap_short=0.0,
+                 commission=0.00005, swap_long=0.0, swap_short=0.0,
                  symbol="EURUSD", capital=10000, max_leverage=20):
         self.df = df
         self.symbol = symbol             # đổi khi chạy mã khác (CONTRACT, đổi tiền)
