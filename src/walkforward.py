@@ -72,14 +72,15 @@ def run_grid(symbols, rsi_list=(7, 10, 14), hold_list=(6, 12, 24), k_list=(1.5, 
     return {key: pd.concat(lst, ignore_index=True) for key, lst in results.items()}
 
 
-def daily_returns(trades, start, end):
+def daily_returns(trades, start, end, col="ret"):
     """Lợi suất theo NGÀY của các lệnh VÀO trong [start, end), gộp mọi mã.
+    col="R": tổng R theo ngày (dùng cho Monte Carlo chọn % rủi ro).
     Lời/lỗ tính vào ngày đóng lệnh (đã chốt, không mark-to-market); ngày không có lệnh = 0."""
     start = pd.to_datetime(start, utc=True)       # nhận cả chuỗi lẫn Timestamp UTC từ windows()
     end = pd.to_datetime(end, utc=True)
     inside = (trades["entry_time"] >= start) & (trades["entry_time"] < end)
     t = trades[inside]
-    daily = t.groupby(t["exit_time"].dt.floor("D"))["ret"].sum()
+    daily = t.groupby(t["exit_time"].dt.floor("D"))[col].sum()
     # lịch đủ ngày: từ start tới hết ngày đóng lệnh cuối (lệnh vào sát end có thể đóng sau end)
     last = max(end, daily.index.max() + pd.Timedelta(days=1)) if len(daily) else end
     days = pd.date_range(start, last, freq="D", inclusive="left")
@@ -144,6 +145,8 @@ def walk_forward(res, min_trades=50, **window_args):
     # (3) chuỗi test nối liền: 1 chuỗi ngày từ đầu đoạn test đầu tới hết đoạn test cuối
     oos_daily = daily_returns(oos, test_dates[0][0], test_dates[-1][1])
     sharpe_oos = metrics.sharpe(oos_daily)
-    efficiency = sharpe_oos / table["sharpe_train"].mean()   # hiệu suất walk-forward
+    train_mean = table["sharpe_train"].mean()
+    # hiệu suất walk-forward; mẫu số ≤ 0 thì tỷ số vô nghĩa (âm ÷ âm ra số dương 'đẹp') → NaN
+    efficiency = sharpe_oos / train_mean if train_mean > 0 else np.nan
     return table, oos, oos_daily, sharpe_oos, efficiency
 
